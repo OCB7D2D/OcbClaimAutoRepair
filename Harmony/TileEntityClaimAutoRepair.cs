@@ -1,9 +1,21 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 public class TEFeatureClaimAutoRepair : TEFeatureAbs
 {
     public float RepairSpeed = 2000f;
     private bool isOn;
+    private BlockValue repairBlock = BlockValue.Air;
+    private Vector3i repairPosition;
+    private float repairDamage;
+    private float damagePerc;
+    private string lastMissingItem;
+    private bool hadDamagedBlock;
+    private bool hadBlockOutside;
+    private static readonly Color Orange = new Color(1f, 0.6f, 0f);
+    private Transform boundsHelper;
+    private Color lastColor = Color.clear;
 
     public bool IsOn
     {
@@ -12,6 +24,8 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         {
             if (isOn == value) return;
             isOn = value;
+            ResetAcquiredBlock();
+            ResetBoundHelper(Color.gray);
             SetModified();
         }
     }
@@ -20,29 +34,249 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     {
         base.Init(parent, featureData);
         featureData.Props.ParseFloat("ClaimAutoRepairSpeedFactor", ref RepairSpeed);
+        repairPosition = ToWorldPos();
     }
 
     public override void CopyFromInternal(TileEntityComposite other)
     {
         if (other.TryGetSelfOrFeature<TEFeatureClaimAutoRepair>(out var feature))
+        {
             isOn = feature.isOn;
+            repairBlock = feature.repairBlock;
+            repairPosition = feature.repairPosition;
+            repairDamage = feature.repairDamage;
+        }
+    }
+
+    public override void InitBlockActivationCommands(Action<BlockActivationCommand, TileEntityComposite.EBlockCommandOrder, TileEntityFeatureData> addCallback)
+    {
+        base.InitBlockActivationCommands(addCallback);
+        addCallback(new BlockActivationCommand(isOn ? "turn_claimautorep_off" : "turn_claimautorep_on", "electric_switch", true), TileEntityComposite.EBlockCommandOrder.Normal, FeatureData);
+    }
+
+    public override bool AllowBlockActivationCommand(ITileEntityFeature module, ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityAlive entityFocusing)
+    {
+        if (!base.AllowBlockActivationCommand(module, commandName, world, blockPos, blockValue, entityFocusing)) return false;
+        return Equals(module);
+    }
+
+    public override bool OnBlockActivated(ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityPlayerLocal player)
+    {
+        base.OnBlockActivated(commandName, world, blockPos, blockValue, player);
+        if (!CommandIs(commandName, "turn_claimautorep_off") && !CommandIs(commandName, "turn_claimautorep_on")) return false;
+        IsOn = !IsOn;
+        return true;
+    }
+
+    private TEFeatureStorage GetStorage() => Parent.GetFeature<TEFeatureStorage>();
+
+    private int GetItemCount(string itemName)
+    {
+        int count = 0;
+        ItemValue itemValue = ItemClass.GetItem(itemName);
+        if (itemValue == null) return 0;
+        TEFeatureStorage storage = GetStorage();
+        if (storage == null) return 0;
+        for (int i = 0; i < storage.ItemGrid.Length; i++)
+        {
+            ItemStack stack = storage.ItemGrid[i];
+            if (!stack.IsEmpty() && stack.itemValue.type == itemValue.type) count += stack.count;
+        }
+        return count;
+    }
+
+    private void ReduceItemCount(string itemName, int count)
+    {
+        ItemValue itemValue = ItemClass.GetItem(itemName);
+        TEFeatureStorage storage = GetStorage();
+        if (itemValue == null || storage == null) return;
+        for (int i = 0; i < storage.ItemGrid.Length && count > 0; i++)
+        {
+            ItemStack stack = storage.ItemGrid[i];
+            if (stack.IsEmpty() || stack.itemValue.type != itemValue.type) continue;
+            int take = Math.Min(count, stack.count);
+            stack.count -= take;
+            count -= take;
+            if (stack.count == 0) stack = ItemStack.Empty;
+            storage.UpdateSlot(i, stack);
+        }
+    }
+
+    private bool CanRepairBlock(Block block)
+    {
+        if (block?.RepairItems == null || block.RepairItems.Count == 0) return false;
+        for (int i = 0; i < block.RepairItems.Count; i++)
+        {
+            Block.SItemNameCount repairItem = block.RepairItems[i];
+            int needed = (int)Mathf.Ceil(damagePerc * repairItem.Count);
+            int available = GetItemCount(repairItem.ItemName);
+            if (available < needed)
+            {
+                if (available == 0) lastMissingItem = repairItem.ItemName;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void TakeRepairMaterials(Block block)
+    {
+        if (block?.RepairItems == null) return;
+        for (int i = 0; i < block.RepairItems.Count; i++)
+        {
+            Block.SItemNameCount repairItem = block.RepairItems[i];
+            int needed = (int)Mathf.Ceil(damagePerc * repairItem.Count);
+            ReduceItemCount(repairItem.ItemName, needed);
+        }
+    }
+
+    private Vector3i GetRandomPos(Vector3 pos, int size)
+    {
+        int x = 0, y = 0, z = 0;
+        while (x == 0 && y == 0 && z == 0 && size != 0)
+        {
+            x = UnityEngine.Random.Range(-size, size);
+            y = UnityEngine.Random.Range(-size, size);
+            z = UnityEngine.Random.Range(-size, size);
+        }
+        return new Vector3i(pos.x + x, pos.y + y, pos.z + z);
+    }
+
+    private void ResetAcquiredBlock(string playSound = "")
+    {
+        if (repairBlock.type == BlockValue.Air.type) return;
+        if (playSound != "" && SingletonMonoBehaviour<ConnectionManager>.Instance.IsServer)
+            GameManager.Instance.PlaySoundAtPositionServer(ToWorldPos().ToVector3(), playSound, AudioRolloffMode.Logarithmic, 100);
+        repairBlock = BlockValue.Air;
+        repairPosition = ToWorldPos();
+        repairDamage = 0f;
+        damagePerc = 0f;
+        SetModified();
+    }
+
+    public override void UpdateTick(World world)
+    {
+        base.UpdateTick(world);
+        if (!isOn || IsUserAccessing())
+        {
+            ResetAcquiredBlock("weapon_jam");
+            return;
+        }
+
+        Vector3i worldPosI = ToWorldPos();
+        Vector3 worldPos = worldPosI.ToVector3();
+
+        if (repairBlock.type != BlockValue.Air.type)
+        {
+            BlockValue currentValue = world.GetBlock(repairPosition);
+            if (currentValue.type != repairBlock.type || currentValue.damage != repairBlock.damage)
+            {
+                ResetAcquiredBlock(currentValue.type != repairBlock.type ? "weapon_jam" : "ItemNeedsRepair");
+                return;
+            }
+            repairDamage += Time.deltaTime * RepairSpeed;
+            if (repairBlock.damage <= repairDamage)
+            {
+                if (!CanRepairBlock(repairBlock.Block))
+                {
+                    ResetAcquiredBlock("weapon_jam");
+                    return;
+                }
+                if (world.GetChunkFromWorldPos(repairPosition) is Chunk chunk)
+                {
+                    repairBlock.damage = 0;
+                    world.SetBlock(repairPosition, repairBlock, false, false);
+                    TakeRepairMaterials(repairBlock.Block);
+                    world.SetBlockRPC((BlockValueRef)repairPosition, repairBlock, repairBlock.Block.Density);
+                    var material = repairBlock.Block.blockMaterial.SurfaceCategory;
+                    world.GetGameManager().PlaySoundAtPositionServer(repairPosition.ToVector3(), string.Format("ImpactSurface/metalhit{0}", material), AudioRolloffMode.Logarithmic, 100);
+                    SetModified();
+                }
+                ResetAcquiredBlock();
+            }
+            else
+            {
+                world.GetGameManager().PlaySoundAtPositionServer(worldPos, "repair_block", AudioRolloffMode.Logarithmic, 100);
+            }
+            return;
+        }
+
+        hadDamagedBlock = false;
+        hadBlockOutside = false;
+        int claimSize = (GameStats.GetInt(EnumGameStats.LandClaimSize) - 1) / 2;
+        var player = world.GetGameManager().GetPersistentLocalPlayer();
+        for (int i = 1; i <= claimSize + 5; i++)
+        {
+            Vector3i randomPos = GetRandomPos(worldPos, i);
+            BlockValue blockValue = world.GetBlock(randomPos);
+            damagePerc = blockValue.Block == null || blockValue.Block.MaxDamage == 0 ? 0f : (float)blockValue.damage / blockValue.Block.MaxDamage;
+            if (blockValue.damage > 0 && CanRepairBlock(blockValue.Block))
+            {
+                if (!world.IsMyLandProtectedBlock(randomPos, player))
+                {
+                    if (Mathf.Abs(randomPos.x - worldPos.x) < claimSize / 2 && Mathf.Abs(randomPos.y - worldPos.y) < claimSize / 2 && Mathf.Abs(randomPos.z - worldPos.z) < claimSize / 2)
+                        hadBlockOutside = true;
+                    continue;
+                }
+                world.GetGameManager().PlaySoundAtPositionServer(worldPos, "timer_stop", AudioRolloffMode.Logarithmic, 100);
+                repairPosition = randomPos;
+                repairBlock = blockValue;
+                repairDamage = 0f;
+                SetModified();
+                return;
+            }
+            else if (blockValue.damage > 0 && blockValue.Block?.RepairItems?.Count > 0) hadDamagedBlock = true;
+        }
+
+        if (hadBlockOutside) lastMissingItem = "keystoneBlock";
+        SetModified();
     }
 
     public override void Read(PooledBinaryReader br, StreamModeRead streamMode)
     {
         base.Read(br, streamMode);
         isOn = br.ReadBoolean();
+        repairPosition = new Vector3i(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
+        if (streamMode == StreamModeRead.FromServer)
+            hadDamagedBlock = br.ReadBoolean();
     }
 
     public override void Write(PooledBinaryWriter bw, StreamModeWrite streamMode)
     {
         base.Write(bw, streamMode);
         bw.Write(isOn);
+        bw.Write(repairPosition.x);
+        bw.Write(repairPosition.y);
+        bw.Write(repairPosition.z);
+        if (streamMode == StreamModeWrite.ToClient) bw.Write(hadDamagedBlock);
     }
 
-    public override void UpdateTick(World world)
+    public override void OnLoad()
     {
-        base.UpdateTick(world);
-        if (!isOn || IsUserAccessing()) return;
+        base.OnLoad();
+        boundsHelper = LandClaimBoundsHelper.GetBoundsHelper(ToWorldPos().ToVector3());
+        ResetBoundHelper(Color.gray);
+    }
+
+    public override void OnRemove(World world)
+    {
+        LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
+        base.OnRemove(world);
+    }
+
+    public override void OnUnload(World world)
+    {
+        LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
+        base.OnUnload(world);
+    }
+
+    private void ResetBoundHelper(Color color)
+    {
+        if (boundsHelper == null) return;
+        boundsHelper.localPosition = ToWorldPos().ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
+        boundsHelper.gameObject.SetActive(isOn);
+        if (lastColor == color) return;
+        foreach (Renderer renderer in boundsHelper.GetComponentsInChildren<Renderer>()) renderer.material.SetColor("_Color", color * 0.5f);
+        lastColor = color;
     }
 }
