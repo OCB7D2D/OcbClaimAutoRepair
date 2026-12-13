@@ -1,11 +1,11 @@
-<configs patcher-version="7">
+<configs patcher-version="8">
 	<modif condition="UndeadLegacy_CoreModule">
-		<modinc path="recipes.ulm.xml"/>
+		<echo error="[OcbClaimAutoRepair] Undead Legacy compatibility is not verified for V3."/>
 	</modif>
 	<modelsif condition="DarknessFallsCore">
-		<modinc path="recipes.a21.df.xml"/>
+		<echo error="[OcbClaimAutoRepair] Darkness Falls compatibility is not verified for V3."/>
 	</modelsif>
 	<modelse>
-		<modinc path="recipes.a21.xml"/>
+		<modinc path="recipes.v3.xml"/>
 	</modelse>
 </configs>

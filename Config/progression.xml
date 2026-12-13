@@ -1,11 +1,11 @@
-<configs patcher-version="7">
+<configs patcher-version="8">
 	<modif condition="UndeadLegacy_CoreModule">
 		<!-- unlocks items via schematics only -->
 	</modif>
 	<modelsif condition="DarknessFallsCore">
-		<modinc path="progression.a21.df.xml"/>
+		<echo error="[OcbClaimAutoRepair] Darkness Falls compatibility is not verified for V3."/>
 	</modelsif>
 	<modelse>
-		<modinc path="progression.a21.xml"/>
+		<modinc path="progression.v3.xml"/>
 	</modelse>
 </configs>

@@ -1,9 +1,21 @@
-<configs patcher-version="7">
+<configs patcher-version="8">
 	<append xpath="/blocks">
 		<block name="ocbBlockClaimAutoRepair">
 			<property name="CreativeMode" value="Player"/>
 			<property name="Tags" value="safes,hardenedSafe"/>
-			<property name="Class" value="ClaimAutoRepair, ClaimAutoRepair"/>
+			<property name="Class" value="BlockClaimAutoRepair, ClaimAutoRepair"/>
+			<property class="CompositeFeatures">
+				<property class="TEFeatureStorage">
+					<property name="LootList" value="playerIronWritableStorage"/>
+				</property>
+				<property class="TEFeatureLockable"/>
+				<property class="TEFeatureClaimAutoRepair">
+					<property name="ClaimAutoRepairSpeedFactor" value="2000"/>
+				</property>
+				<property class="TEFeaturePickup">
+					<property name="TakeDelay" value="30"/>
+				</property>
+			</property>
 			<property name="CustomIcon" value="ClaimAutoRepair"/>
 			<property name="Material" value="Msteel"/>
 			<property name="StabilitySupport" value="true"/>
@@ -11,7 +23,6 @@
 			<property name="Model" value="#@modfolder:Resources/ClaimAutoRepair.unity3d?ClaimAutoRepairPrefab"/>
 			<property name="IsTerrainDecoration" value="false"/>
 			<property name="Collide" value="movement,melee,bullet,arrow,rocket"/>
-			<property name="LootList" value="playerIronWritableStorage"/>
 			<property name="LPHardnessScale" value="8"/>
 			<property name="Group" value="Storage,Building,advBuilding,Blocks,Player"/>
 			<property name="DescriptionKey" value="ocbBlockClaimAutoRepairDesc"/>
@@ -20,23 +31,17 @@
 			<property name="Stacknumber" value="5"/>
 			<property name="FilterTags" value="floot"/>
 			<property name="DisplayType" value="blockHardened"/>
-
 			<property name="CanPickup" value="true"/>
-			<property name="TakeDelay" value="30"/>
-
-			<property name="ClaimAutoRepairSpeedFactor" value="2000"/>
 		</block>
 	</append>
 
 	<modif condition="UndeadLegacy_CoreModule">
-		<modinc path="blocks.ulm.xml"/>
+		<echo error="[OcbClaimAutoRepair] Undead Legacy compatibility is not verified for V3."/>
 	</modif>
 	<modelsif condition="DarknessFallsCore">
-		<modinc path="blocks.a21.df.xml"/>
+		<echo error="[OcbClaimAutoRepair] Darkness Falls compatibility is not verified for V3."/>
 	</modelsif>
 	<modelse>
-		<modinc path="blocks.a21.xml"/>
+		<modinc path="blocks.v3.xml"/>
 	</modelse>
-
-	<!-- <modinc path="blocks.test.xml"/> -->
 </configs>
