@@ -444,11 +444,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         if (!EnsureBoundsHelper()) return;
         boundsHelper.localPosition = repairPosition.ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
         boundsHelper.gameObject.SetActive(isOn);
-        Color color = Color.Lerp(Color.yellow, Color.green, progress);
-        if (lastColor == color) return;
-        foreach (Renderer renderer in boundsHelper.GetComponentsInChildren<Renderer>())
-            renderer.material.SetColor("_Color", color * 0.5f);
-        lastColor = color;
+        SetBoundsColor(Color.Lerp(Color.yellow, Color.green, progress));
     }
 
     private void ResetBoundHelper(Color color)
@@ -456,8 +452,18 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         if (!EnsureBoundsHelper()) return;
         boundsHelper.localPosition = ToWorldPos().ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
         boundsHelper.gameObject.SetActive(isOn);
+        SetBoundsColor(color);
+    }
+
+    private void SetBoundsColor(Color color)
+    {
         if (lastColor == color) return;
-        foreach (Renderer renderer in boundsHelper.GetComponentsInChildren<Renderer>()) renderer.material.SetColor("_Color", color * 0.5f);
+        foreach (Renderer renderer in boundsHelper.GetComponentsInChildren<Renderer>())
+        {
+            Material material = renderer.material;
+            material.SetColor("_BaseColor", color);
+            material.SetColor("_BoundaryColor", color);
+        }
         lastColor = color;
     }
 }
