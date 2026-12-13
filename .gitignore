@@ -1,6 +1,12 @@
+/cmd-history.txt
 /build
 /.vs
 .vstags
 *.pdb
 /node_modules
 /package*.json*
+/translate.*
+!/translate.pl
+!/translate.bat
+*.key
+.env
