@@ -24,8 +24,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         {
             if (isOn == value) return;
             isOn = value;
-            ResetAcquiredBlock();
-            ResetBoundHelper(Color.gray);
+            ResetAcquiredBlock(notify: false);
             SetModified();
         }
     }
@@ -45,6 +44,9 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             repairBlock = feature.repairBlock;
             repairPosition = feature.repairPosition;
             repairDamage = feature.repairDamage;
+            damagePerc = feature.damagePerc;
+            hadDamagedBlock = feature.hadDamagedBlock;
+            hadBlockOutside = feature.hadBlockOutside;
         }
     }
 
@@ -57,7 +59,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override bool AllowBlockActivationCommand(ITileEntityFeature module, ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityAlive entityFocusing)
     {
         if (!base.AllowBlockActivationCommand(module, commandName, world, blockPos, blockValue, entityFocusing)) return false;
-        return Equals(module);
+        return Equals(module) && Parent.LocalPlayerIsOwner;
     }
 
     public override bool OnBlockActivated(ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityPlayerLocal player)
@@ -142,16 +144,27 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         return new Vector3i(pos.x + x, pos.y + y, pos.z + z);
     }
 
-    private void ResetAcquiredBlock(string playSound = "")
+    private void ResetAcquiredBlock(string playSound = "", bool notify = true)
     {
-        if (repairBlock.type == BlockValue.Air.type) return;
+        if (repairBlock.type == BlockValue.Air.type)
+        {
+            bool statusChanged = hadDamagedBlock || hadBlockOutside;
+            hadDamagedBlock = false;
+            hadBlockOutside = false;
+            ResetBoundHelper(Color.gray);
+            if (notify && statusChanged) SetModified();
+            return;
+        }
         if (playSound != "" && SingletonMonoBehaviour<ConnectionManager>.Instance.IsServer)
             GameManager.Instance.PlaySoundAtPositionServer(ToWorldPos().ToVector3(), playSound, AudioRolloffMode.Logarithmic, 100);
         repairBlock = BlockValue.Air;
         repairPosition = ToWorldPos();
         repairDamage = 0f;
         damagePerc = 0f;
-        SetModified();
+        hadDamagedBlock = false;
+        hadBlockOutside = false;
+        ResetBoundHelper(Color.gray);
+        if (notify) SetModified();
     }
 
     public override void UpdateTick(World world)
@@ -175,6 +188,10 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
                 return;
             }
             repairDamage += Time.deltaTime * RepairSpeed;
+            float progress = repairBlock.damage > 0
+                ? Mathf.Clamp01(repairDamage / repairBlock.damage)
+                : 1f;
+            EnableBoundHelper(progress);
             if (repairBlock.damage <= repairDamage)
             {
                 if (!CanRepairBlock(repairBlock.Block))
@@ -222,13 +239,26 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
                 repairPosition = randomPos;
                 repairBlock = blockValue;
                 repairDamage = 0f;
+                EnableBoundHelper(0f);
                 SetModified();
                 return;
             }
             else if (blockValue.damage > 0 && blockValue.Block?.RepairItems?.Count > 0) hadDamagedBlock = true;
         }
 
-        if (hadBlockOutside) lastMissingItem = "keystoneBlock";
+        if (hadBlockOutside)
+        {
+            lastMissingItem = "keystoneBlock";
+            ResetBoundHelper(Color.red);
+        }
+        else if (hadDamagedBlock)
+        {
+            ResetBoundHelper(Orange);
+        }
+        else
+        {
+            ResetBoundHelper(Color.gray);
+        }
         SetModified();
     }
 
@@ -237,8 +267,36 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         base.Read(br, streamMode);
         isOn = br.ReadBoolean();
         repairPosition = new Vector3i(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
-        if (streamMode == StreamModeRead.FromServer)
+        if (streamMode == StreamModeRead.Persistency)
+        {
+            repairBlock = BlockValue.Read(br);
+            repairDamage = br.ReadSingle();
+            damagePerc = br.ReadSingle();
             hadDamagedBlock = br.ReadBoolean();
+            hadBlockOutside = br.ReadBoolean();
+            EnableBoundHelper(repairBlock.type == BlockValue.Air.type || repairBlock.damage <= 0
+                ? 0f
+                : Mathf.Clamp01(repairDamage / repairBlock.damage));
+        }
+        else if (streamMode == StreamModeRead.FromServer)
+        {
+            hadDamagedBlock = br.ReadBoolean();
+            hadBlockOutside = br.ReadBoolean();
+            if (br.ReadBoolean())
+            {
+                repairBlock = BlockValue.Read(br);
+                repairDamage = br.ReadSingle();
+                EnableBoundHelper(repairBlock.damage <= 0
+                    ? 0f
+                    : Mathf.Clamp01(repairDamage / repairBlock.damage));
+            }
+            else
+            {
+                repairBlock = BlockValue.Air;
+                damagePerc = 0f;
+                ResetBoundHelper(hadBlockOutside ? Color.red : hadDamagedBlock ? Orange : Color.gray);
+            }
+        }
     }
 
     public override void Write(PooledBinaryWriter bw, StreamModeWrite streamMode)
@@ -248,7 +306,25 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         bw.Write(repairPosition.x);
         bw.Write(repairPosition.y);
         bw.Write(repairPosition.z);
-        if (streamMode == StreamModeWrite.ToClient) bw.Write(hadDamagedBlock);
+        if (streamMode == StreamModeWrite.Persistency)
+        {
+            repairBlock.Write(bw);
+            bw.Write(repairDamage);
+            bw.Write(damagePerc);
+            bw.Write(hadDamagedBlock);
+            bw.Write(hadBlockOutside);
+        }
+        else if (streamMode == StreamModeWrite.ToClient)
+        {
+            bw.Write(hadDamagedBlock);
+            bw.Write(hadBlockOutside);
+            bw.Write(repairBlock.type != BlockValue.Air.type);
+            if (repairBlock.type != BlockValue.Air.type)
+            {
+                repairBlock.Write(bw);
+                bw.Write(repairDamage);
+            }
+        }
     }
 
     public override void OnLoad()
@@ -268,6 +344,18 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     {
         LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
         base.OnUnload(world);
+    }
+
+    private void EnableBoundHelper(float progress)
+    {
+        if (boundsHelper == null) return;
+        boundsHelper.localPosition = repairPosition.ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
+        boundsHelper.gameObject.SetActive(isOn);
+        Color color = Color.Lerp(Color.yellow, Color.green, progress);
+        if (lastColor == color) return;
+        foreach (Renderer renderer in boundsHelper.GetComponentsInChildren<Renderer>())
+            renderer.material.SetColor("_Color", color * 0.5f);
+        lastColor = color;
     }
 
     private void ResetBoundHelper(Color color)
