@@ -211,7 +211,8 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             EnableBoundHelper(progress);
             if (repairBlock.damage <= repairDamage)
             {
-                if (!CanRepairBlock(repairBlock.Block))
+                var owner = world.GetGameManager().GetPersistentPlayerList().GetPlayerData(Parent.Owner);
+                if (owner == null || !world.IsMyLandProtectedBlock(repairPosition, owner) || !CanRepairBlock(repairBlock.Block))
                 {
                     ResetAcquiredBlock("weapon_jam");
                     return;
