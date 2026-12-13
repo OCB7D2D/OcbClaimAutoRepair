@@ -222,6 +222,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
                 }
                 if (world.GetChunkFromWorldPos(repairPosition) is Chunk chunk)
                 {
+                    repairBlock = currentValue;
                     repairBlock.damage = 0;
                     world.SetBlock(repairPosition, repairBlock, false, false);
                     TakeRepairMaterials(repairBlock.Block);
