@@ -152,9 +152,9 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         int x = 0, y = 0, z = 0;
         while (x == 0 && y == 0 && z == 0 && size != 0)
         {
-            x = UnityEngine.Random.Range(-size, size);
-            y = UnityEngine.Random.Range(-size, size);
-            z = UnityEngine.Random.Range(-size, size);
+            x = UnityEngine.Random.Range(-size, size + 1);
+            y = UnityEngine.Random.Range(-size, size + 1);
+            z = UnityEngine.Random.Range(-size, size + 1);
         }
         return new Vector3i(pos.x + x, pos.y + y, pos.z + z);
     }
