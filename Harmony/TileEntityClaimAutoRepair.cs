@@ -15,6 +15,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     private bool hadBlockOutside;
     private static readonly Color Orange = new Color(1f, 0.6f, 0f);
     private Transform boundsHelper;
+    private bool boundsHelperReady;
     private Color lastColor = Color.clear;
     private readonly Dictionary<string, ItemValue> repairItemValues = new Dictionary<string, ItemValue>();
 
@@ -357,10 +358,22 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         }
     }
 
+    public override void OnAdded(Vector3i blockPos, BlockValue blockValue)
+    {
+        base.OnAdded(blockPos, blockValue);
+        boundsHelperReady = true;
+        RefreshBoundsHelper();
+    }
+
     public override void OnLoad()
     {
         base.OnLoad();
-        boundsHelper = LandClaimBoundsHelper.GetBoundsHelper(ToWorldPos().ToVector3());
+        boundsHelperReady = true;
+        RefreshBoundsHelper();
+    }
+
+    private void RefreshBoundsHelper()
+    {
         if (repairBlock.type != BlockValue.Air.type)
             EnableBoundHelper(repairBlock.damage <= 0 ? 0f : Mathf.Clamp01(repairDamage / repairBlock.damage));
         else
@@ -369,19 +382,38 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
     public override void OnRemove(World world)
     {
-        LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
+        ReleaseBoundsHelper();
         base.OnRemove(world);
     }
 
     public override void OnUnload(World world)
     {
-        LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
+        ReleaseBoundsHelper();
         base.OnUnload(world);
+    }
+
+    private void ReleaseBoundsHelper()
+    {
+        boundsHelperReady = false;
+        if (boundsHelper != null)
+            LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
+        boundsHelper = null;
+    }
+
+    private bool EnsureBoundsHelper()
+    {
+        if (!boundsHelperReady || GameManager.IsDedicatedServer) return false;
+        if (boundsHelper != null) return true;
+        boundsHelper = LandClaimBoundsHelper.GetBoundsHelper(ToWorldPos().ToVector3());
+        if (boundsHelper == null) return false;
+        boundsHelper.localScale = Vector3.one * 1.035f;
+        lastColor = Color.clear;
+        return true;
     }
 
     private void EnableBoundHelper(float progress)
     {
-        if (boundsHelper == null) return;
+        if (!EnsureBoundsHelper()) return;
         boundsHelper.localPosition = repairPosition.ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
         boundsHelper.gameObject.SetActive(isOn);
         Color color = Color.Lerp(Color.yellow, Color.green, progress);
@@ -393,7 +425,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
     private void ResetBoundHelper(Color color)
     {
-        if (boundsHelper == null) return;
+        if (!EnsureBoundsHelper()) return;
         boundsHelper.localPosition = ToWorldPos().ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
         boundsHelper.gameObject.SetActive(isOn);
         if (lastColor == color) return;
