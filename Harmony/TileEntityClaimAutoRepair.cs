@@ -13,7 +13,6 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     private float repairDamage;
     private ulong? lastRepairTick;
     private float damagePerc;
-    private string lastMissingItem;
     private bool hadDamagedBlock;
     private bool hadBlockOutside;
     private static readonly Color Orange = new Color(1f, 0.6f, 0f);
@@ -132,11 +131,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             Block.SItemNameCount repairItem = block.RepairItems[i];
             int needed = (int)Mathf.Ceil(damagePerc * repairItem.Count);
             int available = GetItemCount(repairItem.ItemName);
-            if (available < needed)
-            {
-                if (available == 0) lastMissingItem = repairItem.ItemName;
-                return false;
-            }
+            if (available < needed) return false;
         }
         return true;
     }
@@ -277,7 +272,6 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
         if (hadBlockOutside)
         {
-            lastMissingItem = "keystoneBlock";
             ResetBoundHelper(Color.red);
         }
         else if (hadDamagedBlock)
