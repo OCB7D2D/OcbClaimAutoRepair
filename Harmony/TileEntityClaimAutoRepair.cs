@@ -4,11 +4,14 @@ using UnityEngine;
 
 public class TEFeatureClaimAutoRepair : TEFeatureAbs
 {
+    private const float GameTicksPerSecond = 20f;
+    private const float RepairSpeedScale = 60f;
     public float RepairSpeed = 2000f;
     private bool isOn;
     private BlockValue repairBlock = BlockValue.Air;
     private Vector3i repairPosition;
     private float repairDamage;
+    private ulong? lastRepairTick;
     private float damagePerc;
     private string lastMissingItem;
     private bool hadDamagedBlock;
@@ -46,6 +49,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             repairBlock = feature.repairBlock;
             repairPosition = feature.repairPosition;
             repairDamage = feature.repairDamage;
+            lastRepairTick = feature.lastRepairTick;
             damagePerc = feature.damagePerc;
             hadDamagedBlock = feature.hadDamagedBlock;
             hadBlockOutside = feature.hadBlockOutside;
@@ -162,6 +166,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
     private void ResetAcquiredBlock(string playSound = "", bool notify = true)
     {
+        lastRepairTick = null;
         if (repairBlock.type == BlockValue.Air.type)
         {
             bool statusChanged = hadDamagedBlock || hadBlockOutside;
@@ -204,7 +209,10 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
                 ResetAcquiredBlock(currentValue.type != repairBlock.type ? "weapon_jam" : "ItemNeedsRepair");
                 return;
             }
-            repairDamage += Time.deltaTime * RepairSpeed;
+            ulong currentTick = GameTimer.Instance.ticks;
+            if (lastRepairTick.HasValue && currentTick >= lastRepairTick.Value)
+                repairDamage += (currentTick - lastRepairTick.Value) * RepairSpeed / (GameTicksPerSecond * RepairSpeedScale);
+            lastRepairTick = currentTick;
             float progress = repairBlock.damage > 0
                 ? Mathf.Clamp01(repairDamage / repairBlock.damage)
                 : 1f;
@@ -259,6 +267,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
                 repairPosition = randomPos;
                 repairBlock = blockValue;
                 repairDamage = 0f;
+                lastRepairTick = GameTimer.Instance.ticks;
                 EnableBoundHelper(0f);
                 SetModified();
                 return;
@@ -362,6 +371,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override void OnAdded(Vector3i blockPos, BlockValue blockValue)
     {
         base.OnAdded(blockPos, blockValue);
+        lastRepairTick = GameTimer.Instance.ticks;
         boundsHelperReady = true;
         RefreshBoundsHelper();
     }
@@ -369,6 +379,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override void OnLoad()
     {
         base.OnLoad();
+        lastRepairTick = GameTimer.Instance.ticks;
         boundsHelperReady = true;
         RefreshBoundsHelper();
     }
@@ -389,6 +400,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
     public override void OnUnload(World world)
     {
+        lastRepairTick = null;
         ReleaseBoundsHelper();
         base.OnUnload(world);
     }

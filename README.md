@@ -54,13 +54,13 @@ should repair a fairly damaged base within 7 hours though and you can always
 build additional repair blocks. They might randomly interfere with each other
 but repair should still work (and be faster).
 
-I've made some measurements and will gladly report my findings, although yours
-may vary for whatever reason (calculations are tick and time delta based).
-Internally the repair speed is currently set to `2000f` (just a factor).
-With that base factor you can expect around the following repair speeds:
+The default `ClaimAutoRepairSpeedFactor` is `2000`. Repair progress uses elapsed
+game ticks rather than frame time; at normal game speed, this corresponds to
+about 33 hit points per real-time second while a repair is active. With a
+60-minute game day, this gives approximately:
 
-- Each tick (sound you hear) it repairs around 65 hit-points
-- This sums up to around 5000 hit-points in one in-game hour
+- Each normal update (sound you hear) repairs around 67 hit-points
+- Around 5000 hit-points in one in-game hour
 - Or around 125K hit-points per in-game day or 875k in a week
 - Or 75 fully damaged 10k blocks between horde-nights (6 days)
 
