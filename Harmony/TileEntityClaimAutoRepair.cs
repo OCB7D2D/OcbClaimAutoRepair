@@ -54,20 +54,26 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override void InitBlockActivationCommands(Action<BlockActivationCommand, TileEntityComposite.EBlockCommandOrder, TileEntityFeatureData> addCallback)
     {
         base.InitBlockActivationCommands(addCallback);
-        addCallback(new BlockActivationCommand(isOn ? "turn_claimautorep_off" : "turn_claimautorep_on", "electric_switch", true), TileEntityComposite.EBlockCommandOrder.Normal, FeatureData);
+        addCallback(new BlockActivationCommand("turn_claimautorep_on", "electric_switch", false), TileEntityComposite.EBlockCommandOrder.Normal, FeatureData);
+        addCallback(new BlockActivationCommand("turn_claimautorep_off", "electric_switch", false), TileEntityComposite.EBlockCommandOrder.Normal, FeatureData);
     }
 
     public override bool AllowBlockActivationCommand(ITileEntityFeature module, ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityAlive entityFocusing)
     {
         if (!base.AllowBlockActivationCommand(module, commandName, world, blockPos, blockValue, entityFocusing)) return false;
-        return Equals(module) && Parent.LocalPlayerIsOwner;
+        if (!Equals(module)) return true;
+        if (!Parent.LocalPlayerIsOwner) return false;
+        if (CommandIs(commandName, "turn_claimautorep_on")) return !isOn;
+        if (CommandIs(commandName, "turn_claimautorep_off")) return isOn;
+        return false;
     }
 
     public override bool OnBlockActivated(ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityPlayerLocal player)
     {
         base.OnBlockActivated(commandName, world, blockPos, blockValue, player);
-        if (!CommandIs(commandName, "turn_claimautorep_off") && !CommandIs(commandName, "turn_claimautorep_on")) return false;
-        IsOn = !IsOn;
+        if (CommandIs(commandName, "turn_claimautorep_on")) IsOn = true;
+        else if (CommandIs(commandName, "turn_claimautorep_off")) IsOn = false;
+        else return false;
         return true;
     }
 
@@ -179,7 +185,8 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override void UpdateTick(World world)
     {
         base.UpdateTick(world);
-        if (!isOn || IsUserAccessing())
+        TEFeatureStorage storage = GetStorage();
+        if (!isOn || IsUserAccessing() || (storage != null && LockManager.Instance.IsLockedServer(storage)))
         {
             ResetAcquiredBlock("weapon_jam");
             return;
@@ -230,7 +237,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         hadDamagedBlock = false;
         hadBlockOutside = false;
         int claimSize = (GameStats.GetInt(EnumGameStats.LandClaimSize) - 1) / 2;
-        var player = world.GetGameManager().GetPersistentLocalPlayer();
+        var player = world.GetGameManager().GetPersistentPlayerList().GetPlayerData(Parent.Owner);
         if (player == null) return;
         for (int i = 1; i <= claimSize + 5; i++)
         {
@@ -275,20 +282,32 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override void Read(PooledBinaryReader br, StreamModeRead streamMode)
     {
         base.Read(br, streamMode);
-        isOn = br.ReadBoolean();
-        repairPosition = new Vector3i(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
         if (streamMode == StreamModeRead.Persistency)
         {
+            isOn = br.ReadBoolean();
+            repairPosition = new Vector3i(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
             repairBlock = BlockValue.Read(br);
             repairDamage = br.ReadSingle();
             damagePerc = br.ReadSingle();
             hadDamagedBlock = br.ReadBoolean();
             hadBlockOutside = br.ReadBoolean();
-            EnableBoundHelper(repairBlock.type == BlockValue.Air.type || repairBlock.damage <= 0
-                ? 0f
-                : Mathf.Clamp01(repairDamage / repairBlock.damage));
+            if (repairBlock.type != BlockValue.Air.type)
+                EnableBoundHelper(repairBlock.damage <= 0 ? 0f : Mathf.Clamp01(repairDamage / repairBlock.damage));
+            else
+                ResetBoundHelper(hadBlockOutside ? Color.red : hadDamagedBlock ? Orange : Color.gray);
+            return;
         }
-        else if (streamMode == StreamModeRead.FromServer)
+
+        bool receivedIsOn = br.ReadBoolean();
+        Vector3i receivedPosition = new Vector3i(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
+        if (streamMode == StreamModeRead.FromClient)
+        {
+            IsOn = receivedIsOn;
+            return;
+        }
+        isOn = receivedIsOn;
+        repairPosition = receivedPosition;
+        if (streamMode == StreamModeRead.FromServer)
         {
             hadDamagedBlock = br.ReadBoolean();
             hadBlockOutside = br.ReadBoolean();
@@ -341,7 +360,10 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     {
         base.OnLoad();
         boundsHelper = LandClaimBoundsHelper.GetBoundsHelper(ToWorldPos().ToVector3());
-        ResetBoundHelper(Color.gray);
+        if (repairBlock.type != BlockValue.Air.type)
+            EnableBoundHelper(repairBlock.damage <= 0 ? 0f : Mathf.Clamp01(repairDamage / repairBlock.damage));
+        else
+            ResetBoundHelper(hadBlockOutside ? Color.red : hadDamagedBlock ? Orange : Color.gray);
     }
 
     public override void OnRemove(World world)
