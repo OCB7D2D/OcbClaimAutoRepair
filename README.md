@@ -98,6 +98,7 @@ PATH_7D2D_MANAGED=G:\steam\steamapps\common\7 Days To Die\7DaysToDie_Data\Manage
 - Improve repair selection by reusing nearby claim and item lookup results.
 - Add compatibility with 7 Days to Die V3.4 and its updated game systems.
 - Restore automatic repairs for vanilla and overhaul block configurations.
+- Synchronize repair state and progress across saves and multiplayer clients.
 
 ### Version 1.0.1
 

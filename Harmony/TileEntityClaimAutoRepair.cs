@@ -230,6 +230,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             else
             {
                 world.GetGameManager().PlaySoundAtPositionServer(worldPos, "repair_block", AudioRolloffMode.Logarithmic, 100);
+                SetModified();
             }
             return;
         }
