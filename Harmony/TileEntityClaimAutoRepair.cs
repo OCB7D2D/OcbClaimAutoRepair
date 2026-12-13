@@ -156,6 +156,18 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         }
     }
 
+    private bool IsRepairAllowed(World world, Vector3i position, PersistentPlayerData owner)
+    {
+        if (world.IsMyLandProtectedBlock(position, owner)) return true;
+        foreach (var entry in world.GetGameManager().GetPersistentPlayerList().Players)
+        {
+            PersistentPlayerData ally = entry.Value;
+            if (ally != owner && ally.IsAlly(owner) && world.IsMyLandProtectedBlock(position, ally))
+                return true;
+        }
+        return false;
+    }
+
     private Vector3i GetRandomPos(Vector3 pos, int size)
     {
         int x = 0, y = 0, z = 0;
@@ -224,7 +236,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             if (repairBlock.damage <= repairDamage)
             {
                 var owner = world.GetGameManager().GetPersistentPlayerList().GetPlayerData(Parent.Owner);
-                if (owner == null || !world.IsMyLandProtectedBlock(repairPosition, owner) || !CanRepairBlock(repairBlock.Block))
+                if (owner == null || !IsRepairAllowed(world, repairPosition, owner) || !CanRepairBlock(repairBlock.Block))
                 {
                     ResetAcquiredBlock("weapon_jam");
                     return;
@@ -264,7 +276,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             damagePerc = blockValue.Block == null || blockValue.Block.MaxDamage == 0 ? 0f : (float)blockValue.damage / blockValue.Block.MaxDamage;
             if (blockValue.damage > 0 && CanRepairBlock(blockValue.Block))
             {
-                if (!world.IsMyLandProtectedBlock(randomPos, player))
+                if (!IsRepairAllowed(world, randomPos, player))
                 {
                     if (Mathf.Abs(randomPos.x - worldPos.x) < claimSize / 2 && Mathf.Abs(randomPos.y - worldPos.y) < claimSize / 2 && Mathf.Abs(randomPos.z - worldPos.z) < claimSize / 2)
                         hadBlockOutside = true;
