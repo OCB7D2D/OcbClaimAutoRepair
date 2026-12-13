@@ -16,6 +16,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     private static readonly Color Orange = new Color(1f, 0.6f, 0f);
     private Transform boundsHelper;
     private Color lastColor = Color.clear;
+    private readonly Dictionary<string, ItemValue> repairItemValues = new Dictionary<string, ItemValue>();
 
     public bool IsOn
     {
@@ -72,10 +73,18 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
     private TEFeatureStorage GetStorage() => Parent.GetFeature<TEFeatureStorage>();
 
+    private ItemValue GetRepairItemValue(string itemName)
+    {
+        if (repairItemValues.TryGetValue(itemName, out ItemValue itemValue)) return itemValue;
+        itemValue = ItemClass.GetItem(itemName);
+        if (itemValue != null) repairItemValues[itemName] = itemValue;
+        return itemValue;
+    }
+
     private int GetItemCount(string itemName)
     {
         int count = 0;
-        ItemValue itemValue = ItemClass.GetItem(itemName);
+        ItemValue itemValue = GetRepairItemValue(itemName);
         if (itemValue == null) return 0;
         TEFeatureStorage storage = GetStorage();
         if (storage == null) return 0;
@@ -89,7 +98,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
     private void ReduceItemCount(string itemName, int count)
     {
-        ItemValue itemValue = ItemClass.GetItem(itemName);
+        ItemValue itemValue = GetRepairItemValue(itemName);
         TEFeatureStorage storage = GetStorage();
         if (itemValue == null || storage == null) return;
         for (int i = 0; i < storage.ItemGrid.Length && count > 0; i++)
@@ -222,6 +231,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         hadBlockOutside = false;
         int claimSize = (GameStats.GetInt(EnumGameStats.LandClaimSize) - 1) / 2;
         var player = world.GetGameManager().GetPersistentLocalPlayer();
+        if (player == null) return;
         for (int i = 1; i <= claimSize + 5; i++)
         {
             Vector3i randomPos = GetRandomPos(worldPos, i);

@@ -93,6 +93,10 @@ PATH_7D2D_MANAGED=G:\steam\steamapps\common\7 Days To Die\7DaysToDie_Data\Manage
 
 ## Changelog
 
+### Unreleased
+
+- Improve repair selection by reusing nearby claim and item lookup results.
+
 ### Version 1.0.1
 
 - Update for 7D2D V2.3 (b9)
