@@ -241,11 +241,13 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             return;
         }
 
-        hadDamagedBlock = false;
-        hadBlockOutside = false;
         int claimSize = (GameStats.GetInt(EnumGameStats.LandClaimSize) - 1) / 2;
         var player = world.GetGameManager().GetPersistentPlayerList().GetPlayerData(Parent.Owner);
         if (player == null) return;
+        bool previouslyHadDamagedBlock = hadDamagedBlock;
+        bool previouslyHadBlockOutside = hadBlockOutside;
+        hadDamagedBlock = false;
+        hadBlockOutside = false;
         for (int i = 1; i <= claimSize + 5; i++)
         {
             Vector3i randomPos = GetRandomPos(worldPos, i);
@@ -283,7 +285,8 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         {
             ResetBoundHelper(Color.gray);
         }
-        SetModified();
+        if (hadDamagedBlock != previouslyHadDamagedBlock || hadBlockOutside != previouslyHadBlockOutside)
+            SetModified();
     }
 
     public override void Read(PooledBinaryReader br, StreamModeRead streamMode)
