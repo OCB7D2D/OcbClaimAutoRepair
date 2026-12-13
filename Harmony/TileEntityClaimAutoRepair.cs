@@ -75,9 +75,18 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override bool OnBlockActivated(ReadOnlySpan<char> commandName, WorldBase world, Vector3i blockPos, BlockValue blockValue, EntityPlayerLocal player)
     {
         base.OnBlockActivated(commandName, world, blockPos, blockValue, player);
-        if (CommandIs(commandName, "turn_claimautorep_on")) IsOn = true;
-        else if (CommandIs(commandName, "turn_claimautorep_off")) IsOn = false;
+        if (!Parent.LocalPlayerIsOwner) return false;
+        bool requestedIsOn;
+        if (CommandIs(commandName, "turn_claimautorep_on")) requestedIsOn = true;
+        else if (CommandIs(commandName, "turn_claimautorep_off")) requestedIsOn = false;
         else return false;
+
+        if (SingletonMonoBehaviour<ConnectionManager>.Instance.IsServer)
+            IsOn = requestedIsOn;
+        else
+            SingletonMonoBehaviour<ConnectionManager>.Instance.SendToServer(
+                NetPackageManager.GetPackage<NetPackageClaimAutoRepairSwitch>()
+                    .Setup(ToWorldPos(), blockValue.type, requestedIsOn));
         return true;
     }
 
@@ -310,11 +319,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
         bool receivedIsOn = br.ReadBoolean();
         Vector3i receivedPosition = new Vector3i(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
-        if (streamMode == StreamModeRead.FromClient)
-        {
-            IsOn = receivedIsOn;
-            return;
-        }
+        if (streamMode == StreamModeRead.FromClient) return;
         isOn = receivedIsOn;
         repairPosition = receivedPosition;
         if (streamMode == StreamModeRead.FromServer)
