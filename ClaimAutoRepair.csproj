@@ -12,13 +12,16 @@
     <TargetFramework>net48</TargetFramework>
     <EnableDefaultItems>false</EnableDefaultItems>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <EnableSourceLink>false</EnableSourceLink>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <AssemblyTitle>OcbClaimAutoRepair</AssemblyTitle>
     <Description>7 Days 2 Die Mod</Description>
-    <GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
     <Company>OCBNET</Company>
     <Product>OCB Claim Auto Repair</Product>
     <Copyright>Copyright © Marcel Greter 2022-2026</Copyright>
     <GenerateAssemblyTrademarkAttribute>false</GenerateAssemblyTrademarkAttribute>
+    <GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DisableImplicitFrameworkDefines>true</DisableImplicitFrameworkDefines>
     <DisableImplicitConfigurationDefines>true</DisableImplicitConfigurationDefines>
@@ -42,6 +45,9 @@
       <HintPath>$(PATH_7D2D_MANAGED)\%(Identity).dll</HintPath>
       <Private>False</Private>
     </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <SourceRoot Include="$(MSBuildThisFileDirectory)" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Harmony\**\*.cs" />

@@ -96,7 +96,7 @@ PATH_7D2D_MANAGED=G:\steam\steamapps\common\7 Days To Die\7DaysToDie_Data\Manage
 
 ## Changelog
 
-### Unreleased
+### Version 1.1.0
 
 - Avoid a redundant target-chunk lookup when completing a repair.
 - Keep completed repairs queued until target chunks load and become available.
