@@ -54,12 +54,15 @@ should repair a fairly damaged base within 7 hours though and you can always
 build additional repair blocks. They might randomly interfere with each other
 but repair should still work (and be faster).
 
-The default `ClaimAutoRepairSpeedFactor` is `2000`. Repair progress uses elapsed
-game ticks rather than frame time; at normal game speed, this corresponds to
-about 33 hit points per real-time second while a repair is active. With a
-60-minute game day, this gives approximately:
+The default `ClaimAutoRepairSpeedFactor` is `2000`. The factor must be finite,
+greater than 0, and no more than `20000`; invalid values use the default and are
+reported in the log. Repair progress uses elapsed game ticks rather than frame
+time; at normal game speed, this corresponds to about 33 hit points per
+real-time second while a repair is active. Progress notifications are spaced by
+80 game ticks (about four seconds), corresponding to around 133 hit points per
+notification. With a 60-minute game day, this gives approximately:
 
-- Each normal update (sound you hear) repairs around 67 hit-points
+- Each progress notification (sound you hear) corresponds to around 133 hit-points
 - Around 5000 hit-points in one in-game hour
 - Or around 125K hit-points per in-game day or 875k in a week
 - Or 75 fully damaged 10k blocks between horde-nights (6 days)
@@ -95,7 +98,10 @@ PATH_7D2D_MANAGED=G:\steam\steamapps\common\7 Days To Die\7DaysToDie_Data\Manage
 
 ### Unreleased
 
+- Keep completed repairs queued until target chunks load and become available.
+- Reduce duplicate progress sounds, repair-state updates, and outline changes.
 - Improve repair selection by reusing nearby claim and item lookup results.
+- Validate repair speed and use the default for invalid configuration values.
 - Add compatibility with 7 Days to Die V3.4 and its updated game systems.
 - Restore automatic repairs for vanilla and overhaul block configurations.
 - Synchronize repair state and progress across saves and multiplayer clients.

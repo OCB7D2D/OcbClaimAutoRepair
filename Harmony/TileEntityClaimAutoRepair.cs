@@ -4,22 +4,37 @@ using UnityEngine;
 
 public class TEFeatureClaimAutoRepair : TEFeatureAbs
 {
+    private const float DefaultRepairSpeed = 2000f;
+    private const float MaxRepairSpeed = 20000f;
     private const float GameTicksPerSecond = 20f;
     private const float RepairSpeedScale = 60f;
-    public float RepairSpeed = 2000f;
+    private const ulong RepairProgressUpdateIntervalTicks = 80;
+    private const ulong SwitchStateSyncIntervalTicks = 80;
+    private const int BoundProgressSteps = 20;
+    private static readonly int BaseColorProperty = Shader.PropertyToID("_BaseColor");
+    private static readonly int BoundaryColorProperty = Shader.PropertyToID("_BoundaryColor");
+    public float RepairSpeed = DefaultRepairSpeed;
     private bool isOn;
     private BlockValue repairBlock = BlockValue.Air;
     private Vector3i repairPosition;
     private float repairDamage;
     private ulong? lastRepairTick;
+    private ulong lastProgressUpdateTick;
+    private ulong lastSwitchStateSyncTick;
+    private bool hasLastSwitchStateSyncTick;
     private float damagePerc;
     private bool hadDamagedBlock;
     private bool hadBlockOutside;
     private static readonly Color Orange = new Color(1f, 0.6f, 0f);
     private Transform boundsHelper;
+    private Renderer[] boundsRenderers;
+    private MaterialPropertyBlock boundsPropertyBlock;
     private bool boundsHelperReady;
     private Color lastColor = Color.clear;
     private readonly Dictionary<string, ItemValue> repairItemValues = new Dictionary<string, ItemValue>();
+    private readonly Dictionary<int, int> repairItemCounts = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> repairItemRequirements = new Dictionary<int, int>();
+    private readonly List<Vector3i> repairClaimPositions = new List<Vector3i>();
 
     public bool IsOn
     {
@@ -33,10 +48,32 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         }
     }
 
+    public void SynchronizeSwitchState()
+    {
+        ulong currentTick = GameTimer.Instance.ticks;
+        if (hasLastSwitchStateSyncTick && currentTick >= lastSwitchStateSyncTick &&
+            currentTick - lastSwitchStateSyncTick < SwitchStateSyncIntervalTicks) return;
+        MarkSwitchStateSync(currentTick);
+        SetModified();
+    }
+
+    private void MarkSwitchStateSync(ulong currentTick)
+    {
+        lastSwitchStateSyncTick = currentTick;
+        hasLastSwitchStateSyncTick = true;
+    }
+
     public override void Init(TileEntityComposite parent, TileEntityFeatureData featureData)
     {
         base.Init(parent, featureData);
         featureData.Props.ParseFloat("ClaimAutoRepairSpeedFactor", ref RepairSpeed);
+        if (float.IsNaN(RepairSpeed) || float.IsInfinity(RepairSpeed) ||
+            RepairSpeed <= 0f || RepairSpeed > MaxRepairSpeed)
+        {
+            Log.Warning("[OcbClaimAutoRepair] Invalid ClaimAutoRepairSpeedFactor '{0}'; expected a finite value greater than 0 and no more than {1}. Using default {2}.",
+                RepairSpeed, MaxRepairSpeed, DefaultRepairSpeed);
+            RepairSpeed = DefaultRepairSpeed;
+        }
         repairPosition = ToWorldPos();
     }
 
@@ -49,6 +86,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             repairPosition = feature.repairPosition;
             repairDamage = feature.repairDamage;
             lastRepairTick = feature.lastRepairTick;
+            lastProgressUpdateTick = feature.lastProgressUpdateTick;
             damagePerc = feature.damagePerc;
             hadDamagedBlock = feature.hadDamagedBlock;
             hadBlockOutside = feature.hadBlockOutside;
@@ -96,23 +134,25 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     {
         if (repairItemValues.TryGetValue(itemName, out ItemValue itemValue)) return itemValue;
         itemValue = ItemClass.GetItem(itemName);
-        if (itemValue != null) repairItemValues[itemName] = itemValue;
+        repairItemValues[itemName] = itemValue;
+        if (itemValue == null)
+            Log.Warning("[OcbClaimAutoRepair] Unknown repair item '{0}' in repair configuration.", itemName);
         return itemValue;
     }
 
-    private int GetItemCount(string itemName)
+    private void RefreshRepairItemCounts()
     {
-        int count = 0;
-        ItemValue itemValue = GetRepairItemValue(itemName);
-        if (itemValue == null) return 0;
+        repairItemCounts.Clear();
         TEFeatureStorage storage = GetStorage();
-        if (storage == null) return 0;
+        if (storage == null) return;
         for (int i = 0; i < storage.ItemGrid.Length; i++)
         {
             ItemStack stack = storage.ItemGrid[i];
-            if (!stack.IsEmpty() && stack.itemValue.type == itemValue.type) count += stack.count;
+            if (stack.IsEmpty()) continue;
+            int itemType = stack.itemValue.type;
+            repairItemCounts.TryGetValue(itemType, out int count);
+            repairItemCounts[itemType] = count + stack.count;
         }
-        return count;
     }
 
     private void ReduceItemCount(string itemName, int count)
@@ -135,12 +175,21 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     private bool CanRepairBlock(Block block)
     {
         if (block?.RepairItems == null || block.RepairItems.Count == 0) return false;
+        repairItemRequirements.Clear();
         for (int i = 0; i < block.RepairItems.Count; i++)
         {
             Block.SItemNameCount repairItem = block.RepairItems[i];
             int needed = (int)Mathf.Ceil(damagePerc * repairItem.Count);
-            int available = GetItemCount(repairItem.ItemName);
-            if (available < needed) return false;
+            if (needed <= 0) continue;
+            ItemValue itemValue = GetRepairItemValue(repairItem.ItemName);
+            if (itemValue == null) return false;
+            repairItemRequirements.TryGetValue(itemValue.type, out int required);
+            repairItemRequirements[itemValue.type] = required + needed;
+        }
+        foreach (KeyValuePair<int, int> requirement in repairItemRequirements)
+        {
+            if (!repairItemCounts.TryGetValue(requirement.Key, out int available) ||
+                available < requirement.Value) return false;
         }
         return true;
     }
@@ -156,14 +205,53 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         }
     }
 
-    private bool IsRepairAllowed(World world, Vector3i position, PersistentPlayerData owner)
+    private static bool IsRepairAllowed(World world, Vector3i position,
+        PersistentPlayerData owner)
     {
-        if (world.IsMyLandProtectedBlock(position, owner)) return true;
-        foreach (var entry in world.GetGameManager().GetPersistentPlayerList().Players)
+        EnumLandClaimOwner claimOwner = world.GetLandClaimOwner(position, owner);
+        return claimOwner == EnumLandClaimOwner.Self || claimOwner == EnumLandClaimOwner.Ally;
+    }
+
+    private void RefreshRepairClaims(World world, PersistentPlayerData owner,
+        Vector3i center, int claimSize, int candidateRadius, bool landClaimsRequired)
+    {
+        repairClaimPositions.Clear();
+        if (!landClaimsRequired) return;
+
+        PersistentPlayerList playerList = world.GetGameManager().GetPersistentPlayerList();
+        int maxClaimDistance = claimSize + candidateRadius;
+        AddRepairClaims(world, playerList, owner, center, maxClaimDistance);
+        foreach (var entry in playerList.Players)
         {
             PersistentPlayerData ally = entry.Value;
-            if (ally != owner && ally.IsAlly(owner) && world.IsMyLandProtectedBlock(position, ally))
-                return true;
+            if (ally != owner && ally.IsAlly(owner))
+                AddRepairClaims(world, playerList, ally, center, maxClaimDistance);
+        }
+    }
+
+    private void AddRepairClaims(World world, PersistentPlayerList playerList,
+        PersistentPlayerData player, Vector3i center, int maxClaimDistance)
+    {
+        if (!world.IsLandProtectionValidForPlayer(player) || player.LPBlocks == null) return;
+        foreach (Vector3i claimPosition in player.LPBlocks)
+        {
+            if (Math.Abs(claimPosition.x - center.x) > maxClaimDistance ||
+                Math.Abs(claimPosition.z - center.z) > maxClaimDistance) continue;
+            if (!(world.GetChunkFromWorldPos(claimPosition) is Chunk)) continue;
+            if (playerList.GetLandProtectionBlockOwner(claimPosition) == player)
+                repairClaimPositions.Add(claimPosition);
+        }
+    }
+
+    private bool IsRepairAllowedByCachedClaims(World world, Vector3i position,
+        int claimSize, bool landClaimsRequired)
+    {
+        if (!landClaimsRequired) return true;
+        if (world.IsWithinTraderArea(position)) return false;
+        foreach (Vector3i claimPosition in repairClaimPositions)
+        {
+            if (Math.Abs(claimPosition.x - position.x) <= claimSize &&
+                Math.Abs(claimPosition.z - position.z) <= claimSize) return true;
         }
         return false;
     }
@@ -183,6 +271,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     private void ResetAcquiredBlock(string playSound = "", bool notify = true)
     {
         lastRepairTick = null;
+        lastProgressUpdateTick = 0;
         if (repairBlock.type == BlockValue.Air.type)
         {
             bool statusChanged = hadDamagedBlock || hadBlockOutside;
@@ -204,6 +293,16 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         if (notify) SetModified();
     }
 
+    private void NotifyRepairProgress(World world, Vector3 position, ulong currentTick)
+    {
+        if (currentTick < lastProgressUpdateTick)
+            lastProgressUpdateTick = currentTick;
+        if (currentTick - lastProgressUpdateTick < RepairProgressUpdateIntervalTicks) return;
+        lastProgressUpdateTick = currentTick;
+        world.GetGameManager().PlaySoundAtPositionServer(position, "repair_block", AudioRolloffMode.Logarithmic, 100);
+        SetModified();
+    }
+
     public override void UpdateTick(World world)
     {
         base.UpdateTick(world);
@@ -219,15 +318,22 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
 
         if (repairBlock.type != BlockValue.Air.type)
         {
-            BlockValue currentValue = world.GetBlock(repairPosition);
-            if (currentValue.type != repairBlock.type || currentValue.damage != repairBlock.damage)
+            bool targetChunkLoaded = world.GetChunkFromWorldPos(repairPosition) is Chunk;
+            BlockValue currentValue = BlockValue.Air;
+            if (targetChunkLoaded)
             {
-                ResetAcquiredBlock(currentValue.type != repairBlock.type ? "weapon_jam" : "ItemNeedsRepair");
-                return;
+                currentValue = world.GetBlock(repairPosition);
+                if (currentValue.type != repairBlock.type || currentValue.damage != repairBlock.damage)
+                {
+                    ResetAcquiredBlock(currentValue.type != repairBlock.type ? "weapon_jam" : "ItemNeedsRepair");
+                    return;
+                }
             }
             ulong currentTick = GameTimer.Instance.ticks;
-            if (lastRepairTick.HasValue && currentTick >= lastRepairTick.Value)
-                repairDamage += (currentTick - lastRepairTick.Value) * RepairSpeed / (GameTicksPerSecond * RepairSpeedScale);
+            float previousRepairDamage = repairDamage;
+            if (lastRepairTick.HasValue && currentTick >= lastRepairTick.Value && repairDamage < repairBlock.damage)
+                repairDamage = Mathf.Min(repairBlock.damage, repairDamage +
+                    (currentTick - lastRepairTick.Value) * RepairSpeed / (GameTicksPerSecond * RepairSpeedScale));
             lastRepairTick = currentTick;
             float progress = repairBlock.damage > 0
                 ? Mathf.Clamp01(repairDamage / repairBlock.damage)
@@ -235,29 +341,39 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             EnableBoundHelper(progress);
             if (repairBlock.damage <= repairDamage)
             {
+                if (!targetChunkLoaded || !(world.GetChunkFromWorldPos(repairPosition) is Chunk))
+                {
+                    if (repairDamage > previousRepairDamage)
+                    {
+                        lastProgressUpdateTick = currentTick;
+                        SetModified();
+                    }
+                    return;
+                }
                 var owner = world.GetGameManager().GetPersistentPlayerList().GetPlayerData(Parent.Owner);
-                if (owner == null || !IsRepairAllowed(world, repairPosition, owner) || !CanRepairBlock(repairBlock.Block))
+                if (owner == null || !IsRepairAllowed(world, repairPosition, owner))
                 {
                     ResetAcquiredBlock("weapon_jam");
                     return;
                 }
-                if (world.GetChunkFromWorldPos(repairPosition) is Chunk chunk)
+                RefreshRepairItemCounts();
+                if (!CanRepairBlock(repairBlock.Block))
                 {
-                    repairBlock = currentValue;
-                    repairBlock.damage = 0;
-                    world.SetBlock(repairPosition, repairBlock, false, false);
-                    TakeRepairMaterials(repairBlock.Block);
-                    world.SetBlockRPC((BlockValueRef)repairPosition, repairBlock, repairBlock.Block.Density);
-                    var material = repairBlock.Block.blockMaterial.SurfaceCategory;
-                    world.GetGameManager().PlaySoundAtPositionServer(repairPosition.ToVector3(), string.Format("ImpactSurface/metalhit{0}", material), AudioRolloffMode.Logarithmic, 100);
-                    SetModified();
+                    ResetAcquiredBlock("weapon_jam");
+                    return;
                 }
+                repairBlock = currentValue;
+                repairBlock.damage = 0;
+                world.SetBlock(repairPosition, repairBlock, false, false);
+                TakeRepairMaterials(repairBlock.Block);
+                world.SetBlockRPC((BlockValueRef)repairPosition, repairBlock, repairBlock.Block.Density);
+                var material = repairBlock.Block.blockMaterial.SurfaceCategory;
+                world.GetGameManager().PlaySoundAtPositionServer(repairPosition.ToVector3(), string.Format("ImpactSurface/metalhit{0}", material), AudioRolloffMode.Logarithmic, 100);
                 ResetAcquiredBlock();
             }
             else
             {
-                world.GetGameManager().PlaySoundAtPositionServer(worldPos, "repair_block", AudioRolloffMode.Logarithmic, 100);
-                SetModified();
+                NotifyRepairProgress(world, worldPos, currentTick);
             }
             return;
         }
@@ -267,6 +383,9 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         if (player == null) return;
         bool previouslyHadDamagedBlock = hadDamagedBlock;
         bool previouslyHadBlockOutside = hadBlockOutside;
+        bool inventoryCountsRefreshed = false;
+        bool repairClaimsLoaded = false;
+        bool landClaimsRequired = GameStats.GetInt(EnumGameStats.GameModeId) == 1;
         hadDamagedBlock = false;
         hadBlockOutside = false;
         for (int i = 1; i <= claimSize + 5; i++)
@@ -274,24 +393,40 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             Vector3i randomPos = GetRandomPos(worldPos, i);
             BlockValue blockValue = world.GetBlock(randomPos);
             damagePerc = blockValue.Block == null || blockValue.Block.MaxDamage == 0 ? 0f : (float)blockValue.damage / blockValue.Block.MaxDamage;
-            if (blockValue.damage > 0 && CanRepairBlock(blockValue.Block))
+            if (blockValue.damage > 0 && blockValue.Block?.RepairItems?.Count > 0)
             {
-                if (!IsRepairAllowed(world, randomPos, player))
+                if (!inventoryCountsRefreshed)
                 {
-                    if (Mathf.Abs(randomPos.x - worldPos.x) < claimSize / 2 && Mathf.Abs(randomPos.y - worldPos.y) < claimSize / 2 && Mathf.Abs(randomPos.z - worldPos.z) < claimSize / 2)
-                        hadBlockOutside = true;
-                    continue;
+                    RefreshRepairItemCounts();
+                    inventoryCountsRefreshed = true;
                 }
-                world.GetGameManager().PlaySoundAtPositionServer(worldPos, "timer_stop", AudioRolloffMode.Logarithmic, 100);
-                repairPosition = randomPos;
-                repairBlock = blockValue;
-                repairDamage = 0f;
-                lastRepairTick = GameTimer.Instance.ticks;
-                EnableBoundHelper(0f);
-                SetModified();
-                return;
+                if (CanRepairBlock(blockValue.Block))
+                {
+                    if (!repairClaimsLoaded)
+                    {
+                        RefreshRepairClaims(world, player, worldPosI, claimSize,
+                            claimSize + 5, landClaimsRequired);
+                        repairClaimsLoaded = true;
+                    }
+                    if (!IsRepairAllowedByCachedClaims(world, randomPos, claimSize,
+                        landClaimsRequired))
+                    {
+                        if (Mathf.Abs(randomPos.x - worldPos.x) < claimSize / 2 && Mathf.Abs(randomPos.y - worldPos.y) < claimSize / 2 && Mathf.Abs(randomPos.z - worldPos.z) < claimSize / 2)
+                            hadBlockOutside = true;
+                        continue;
+                    }
+                    world.GetGameManager().PlaySoundAtPositionServer(worldPos, "timer_stop", AudioRolloffMode.Logarithmic, 100);
+                    repairPosition = randomPos;
+                    repairBlock = blockValue;
+                    repairDamage = 0f;
+                    lastRepairTick = GameTimer.Instance.ticks;
+                    lastProgressUpdateTick = lastRepairTick.Value;
+                    EnableBoundHelper(0f);
+                    SetModified();
+                    return;
+                }
+                hadDamagedBlock = true;
             }
-            else if (blockValue.damage > 0 && blockValue.Block?.RepairItems?.Count > 0) hadDamagedBlock = true;
         }
 
         if (hadBlockOutside)
@@ -387,6 +522,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     {
         base.OnAdded(blockPos, blockValue);
         lastRepairTick = GameTimer.Instance.ticks;
+        lastProgressUpdateTick = lastRepairTick.Value;
         boundsHelperReady = true;
         RefreshBoundsHelper();
     }
@@ -395,6 +531,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     {
         base.OnLoad();
         lastRepairTick = GameTimer.Instance.ticks;
+        lastProgressUpdateTick = lastRepairTick.Value;
         boundsHelperReady = true;
         RefreshBoundsHelper();
     }
@@ -416,6 +553,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
     public override void OnUnload(World world)
     {
         lastRepairTick = null;
+        lastProgressUpdateTick = 0;
         ReleaseBoundsHelper();
         base.OnUnload(world);
     }
@@ -426,6 +564,8 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         if (boundsHelper != null)
             LandClaimBoundsHelper.RemoveBoundsHelper(ToWorldPos().ToVector3());
         boundsHelper = null;
+        boundsRenderers = null;
+        boundsPropertyBlock = null;
     }
 
     private bool EnsureBoundsHelper()
@@ -435,34 +575,43 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
         boundsHelper = LandClaimBoundsHelper.GetBoundsHelper(ToWorldPos().ToVector3());
         if (boundsHelper == null) return false;
         boundsHelper.localScale = Vector3.one * 1.035f;
+        boundsRenderers = boundsHelper.GetComponentsInChildren<Renderer>();
+        boundsPropertyBlock = new MaterialPropertyBlock();
         lastColor = Color.clear;
         return true;
     }
 
-    private void EnableBoundHelper(float progress)
+    private void UpdateBoundHelper(Vector3 position, Color color)
     {
         if (!EnsureBoundsHelper()) return;
-        boundsHelper.localPosition = repairPosition.ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
-        boundsHelper.gameObject.SetActive(isOn);
-        SetBoundsColor(Color.Lerp(Color.yellow, Color.green, progress));
+        if (boundsHelper.localPosition != position) boundsHelper.localPosition = position;
+        if (boundsHelper.gameObject.activeSelf != isOn)
+            boundsHelper.gameObject.SetActive(isOn);
+        SetBoundsColor(color);
+    }
+
+    private void EnableBoundHelper(float progress)
+    {
+        progress = Mathf.Floor(progress * BoundProgressSteps) / BoundProgressSteps;
+        UpdateBoundHelper(repairPosition.ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f),
+            Color.Lerp(Color.yellow, Color.green, progress));
     }
 
     private void ResetBoundHelper(Color color)
     {
-        if (!EnsureBoundsHelper()) return;
-        boundsHelper.localPosition = ToWorldPos().ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f);
-        boundsHelper.gameObject.SetActive(isOn);
-        SetBoundsColor(color);
+        UpdateBoundHelper(ToWorldPos().ToVector3() - Origin.position + new Vector3(0.5f, 0.5f, 0.5f), color);
     }
 
     private void SetBoundsColor(Color color)
     {
         if (lastColor == color) return;
-        foreach (Renderer renderer in boundsHelper.GetComponentsInChildren<Renderer>())
+        foreach (Renderer renderer in boundsRenderers)
         {
-            Material material = renderer.material;
-            material.SetColor("_BaseColor", color);
-            material.SetColor("_BoundaryColor", color);
+            if (renderer == null) continue;
+            renderer.GetPropertyBlock(boundsPropertyBlock);
+            boundsPropertyBlock.SetColor(BaseColorProperty, color);
+            boundsPropertyBlock.SetColor(BoundaryColorProperty, color);
+            renderer.SetPropertyBlock(boundsPropertyBlock);
         }
         lastColor = color;
     }

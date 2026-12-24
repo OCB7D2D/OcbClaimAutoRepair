@@ -42,25 +42,25 @@ public class NetPackageClaimAutoRepairSwitch : NetPackage
             return;
         if (!(world.GetEntity(Sender.entityId) is EntityPlayer))
         {
-            Log.Warning("[NetPackageClaimAutoRepairSwitch] Sender has no player entity: " + Sender);
+            Log.Warning("[OcbClaimAutoRepair] NetPackageClaimAutoRepairSwitch: Sender has no player entity: " + Sender);
             return;
         }
         if (world.GetBlock(blockPosition).type != blockType ||
             !(world.GetTileEntity(blockPosition) is TileEntityComposite tileEntity) ||
             !tileEntity.TryGetSelfOrFeature<TEFeatureClaimAutoRepair>(out var feature))
         {
-            Log.Warning("[NetPackageClaimAutoRepairSwitch] Invalid repair block at " + blockPosition);
+            Log.Warning("[OcbClaimAutoRepair] NetPackageClaimAutoRepairSwitch: Invalid repair block at " + blockPosition);
             return;
         }
         if (tileEntity.Owner == null || !ValidUserIdForSender(tileEntity.Owner))
         {
-            Log.Warning("[NetPackageClaimAutoRepairSwitch] Sender is not the repair block owner: " + Sender);
+            Log.Warning("[OcbClaimAutoRepair] NetPackageClaimAutoRepairSwitch: Sender is not the repair block owner: " + Sender);
             return;
         }
 
         // A stale client still needs the authoritative state when the request is a no-op.
         if (feature.IsOn == isOn)
-            tileEntity.SetModified();
+            feature.SynchronizeSwitchState();
         else
             feature.IsOn = isOn;
     }

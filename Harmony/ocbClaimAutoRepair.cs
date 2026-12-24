@@ -5,7 +5,7 @@ public class OcbClaimAutoRepair : IModApi
 {
     public void InitMod(Mod mod)
     {
-        Log.Out("OCB Harmony Patch: " + GetType().ToString());
+        Log.Out("[OcbClaimAutoRepair] Harmony patch: {0}", GetType());
         Harmony harmony = new Harmony(GetType().ToString());
         harmony.PatchAll(Assembly.GetExecutingAssembly());
     }
