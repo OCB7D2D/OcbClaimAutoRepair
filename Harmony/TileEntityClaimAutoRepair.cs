@@ -341,7 +341,7 @@ public class TEFeatureClaimAutoRepair : TEFeatureAbs
             EnableBoundHelper(progress);
             if (repairBlock.damage <= repairDamage)
             {
-                if (!targetChunkLoaded || !(world.GetChunkFromWorldPos(repairPosition) is Chunk))
+                if (!targetChunkLoaded)
                 {
                     if (repairDamage > previousRepairDamage)
                     {
